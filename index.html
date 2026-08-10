@@ -300,7 +300,7 @@ window.doLogin = async function() {
     await signInWithEmailAndPassword(auth, STAFF_EMAIL, pw);
     // 成功後 onAuthStateChanged 會自動觸發重新渲染
   } catch (e) {
-    if (err) err.textContent = '登入失敗，請確認密碼是否正確';
+    if (err) err.textContent = '登入失敗：' + (e && e.code ? e.code : (e && e.message) || '未知錯誤');
   }
 };
 
@@ -485,7 +485,7 @@ window.doLoginWeekly = async function() {
   try {
     await signInWithEmailAndPassword(auth, STAFF_EMAIL, pw);
   } catch (e) {
-    if (err) err.textContent = '登入失敗，請確認密碼是否正確';
+    if (err) err.textContent = '登入失敗：' + (e && e.code ? e.code : (e && e.message) || '未知錯誤');
   }
 };
 
