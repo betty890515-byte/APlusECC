@@ -97,11 +97,6 @@
   section h3{font-size:15px;font-weight:600;margin-bottom:4px}
   section p.sub{font-size:13px;color:#777;margin-bottom:10px}
 
-  /* Auth / login gate */
-  .login-box{max-width:340px;margin:40px auto;text-align:center}
-  .login-box label{text-align:left}
-  .auth-bar{display:flex;justify-content:flex-end;align-items:center;margin-bottom:10px;font-size:12px;color:#888}
-
   /* Loading */
   #loading{text-align:center;padding:48px;color:#999;font-size:14px}
 </style>
@@ -144,7 +139,6 @@
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getDatabase, ref, set, onValue } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
-import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyBc•••••••••••••••••••••••••••••••",
@@ -159,18 +153,13 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 const db = getDatabase(app);
-const auth = getAuth(app);
 
 const DAYS = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
 const IMGBB_KEY = 'd1c21fb637fa973b752e69f0bc952bda';
-// 老師/行政共用登入帳號 — 使用者畫面上只會看到「密碼」欄位，這組 email 在背後固定使用，不會顯示出來。
-// 必須跟你在 Firebase Authentication > Users 建立的帳號 email 完全一致。
-const STAFF_EMAIL = 'staff@aplusecc.local';
 let courses = {};
 let settings = { weeklyScheduleUrl: '' };
 let selectedDate = todayISO();
 let activeTab = 'today';
-let currentUser = null; // 登入中的使用者（老師 / 行政），未登入為 null
 
 function todayISO() {
   const d = new Date();
@@ -223,12 +212,6 @@ onValue(ref(db, 'settings'), snap => {
   }
 });
 
-// ── 登入狀態監聽 ─────────────────────────────────────────────────────────────
-onAuthStateChanged(auth, user => {
-  currentUser = user;
-  renderActiveTab();
-});
-
 async function saveCourse(id, data) {
   await set(ref(db, `courses/${id}`), data);
 }
@@ -253,20 +236,17 @@ function switchTab(name) {
   });
 
   activeTab = name;
-  renderActiveTab();
-}
 
-function renderActiveTab() {
-  if (activeTab === 'today') renderToday();
-  if (activeTab === 'weekly') renderWeekly();
-  if (activeTab === 'teacher') renderTeacherGate();
-  if (activeTab === 'admin') renderAdminGate();
+  if (name === 'today') renderToday();
+  if (name === 'weekly') renderWeekly();
+  if (name === 'teacher') renderTeacher();
+  if (name === 'admin') renderAdmin();
 }
 
 function rerenderActive() {
   if (activeTab === 'today') renderTodayContent();
-  if (activeTab === 'teacher' && currentUser) renderTeacherCourses();
-  if (activeTab === 'admin' && currentUser) renderAdminContent();
+  if (activeTab === 'teacher') renderTeacherCourses();
+  if (activeTab === 'admin') renderAdminContent();
 }
 
 // 全域事件監聽，防止按鈕點擊失靈
@@ -278,42 +258,7 @@ document.addEventListener('click', function(e) {
   }
 });
 
-// ── 登入 / 登出 共用 ───────────────────────────────────────────────────────────
-function renderLoginScreen(containerId, label) {
-  document.getElementById(containerId).innerHTML = `
-    <div class="card login-box">
-      <div style="font-size:15px;font-weight:600;margin-bottom:4px">🔒 ${esc(label)}需要密碼</div>
-      <p style="font-size:13px;color:#777;margin-bottom:16px">請輸入學校提供的管理密碼</p>
-      <label style="margin-top:0">密碼</label>
-      <input type="password" id="login-pw" placeholder="••••••••" autocomplete="current-password" onkeydown="if(event.key==='Enter')window.doLogin()">
-      <button class="primary" style="width:100%;margin-top:16px" onclick="window.doLogin()">登入</button>
-      <p id="login-err" style="font-size:12px;color:#C62828;margin-top:10px"></p>
-    </div>`;
-}
-
-window.doLogin = async function() {
-  const pw = document.getElementById('login-pw').value;
-  const err = document.getElementById('login-err');
-  if (err) err.textContent = '';
-  if (!pw) { if (err) err.textContent = '請輸入密碼'; return; }
-  try {
-    await signInWithEmailAndPassword(auth, STAFF_EMAIL, pw);
-    // 成功後 onAuthStateChanged 會自動觸發重新渲染
-  } catch (e) {
-    if (err) err.textContent = '登入失敗：' + (e && e.code ? e.code : (e && e.message) || '未知錯誤');
-  }
-};
-
-window.doLogout = async function() {
-  await signOut(auth);
-};
-
-function authBarHtml() {
-  if (!currentUser) return '';
-  return `<div class="auth-bar">已登入　·　<a href="#" onclick="window.doLogout();return false;">登出</a></div>`;
-}
-
-// ── 1. TODAY VIEW（公開，不需登入） ───────────────────────────────────────────
+// ── 1. TODAY VIEW ─────────────────────────────────────────────────────────────
 function renderToday() {
   renderTodayContent();
 }
@@ -425,32 +370,21 @@ window.selectDay = function(iso) {
   renderTodayContent();
 };
 
-// ── 2. WEEKLY VIEW（圖檔展示公開，上傳需登入） ─────────────────────────────────
+// ── 2. WEEKLY VIEW ────────────────────────────────────────────────────────────
 function renderWeekly() {
   let imgHtml = settings.weeklyScheduleUrl
     ? `<img src="${esc(settings.weeklyScheduleUrl)}" style="width:100%; border-radius:12px; border:1px solid #E8E8E8; display:block; margin-top:12px;">`
     : `<div class="empty-state" style="background:#fff; border-radius:12px; border:1px solid #E8E8E8;"><div class="icon">🖼️</div><p>目前尚未上傳當週課表圖檔</p></div>`;
 
-  let uploadSection;
-  if (currentUser) {
-    uploadSection = `
-      <div class="card" style="margin-top: 24px; border-style: dashed;">
-        ${authBarHtml()}
-        <h3 style="font-size:14px; margin-bottom:8px;">上傳 / 更新當週課表圖檔</h3>
-        <button type="button" class="primary" onclick="window.triggerScheduleUpload()" style="width:100%; padding:12px; font-size:14px; display:flex; align-items:center; justify-content:center; gap:8px;">
-          <i class="ti ti-photo-up" style="font-size:18px"></i>選擇手機照片 / 電腦課表圖檔上傳
-        </button>
-        <input type="file" accept="image/*" id="schedule-img-input" style="display:none;">
-        <span id="schedule-upload-status" style="font-size:13px; color:#1A6FA8; font-weight:500; display:block; margin-top:8px; text-align:center;"></span>
-      </div>`;
-  } else {
-    uploadSection = `
-      <div class="card" style="margin-top: 24px; border-style: dashed; text-align:center;">
-        <p style="font-size:13px;color:#777;margin-bottom:10px">只有登入的老師 / 管理員可以更新課表圖檔</p>
-        <button type="button" onclick="window.showWeeklyLogin()">登入</button>
-        <div id="weekly-login-area"></div>
-      </div>`;
-  }
+  let uploadSection = `
+    <div class="card" style="margin-top: 24px; border-style: dashed;">
+      <h3 style="font-size:14px; margin-bottom:8px;">上傳 / 更新當週課表圖檔</h3>
+      <button type="button" class="primary" onclick="window.triggerScheduleUpload()" style="width:100%; padding:12px; font-size:14px; display:flex; align-items:center; justify-content:center; gap:8px;">
+        <i class="ti ti-photo-up" style="font-size:18px"></i>選擇手機照片 / 電腦課表圖檔上傳
+      </button>
+      <input type="file" accept="image/*" id="schedule-img-input" style="display:none;">
+      <span id="schedule-upload-status" style="font-size:13px; color:#1A6FA8; font-weight:500; display:block; margin-top:8px; text-align:center;"></span>
+    </div>`;
 
   document.getElementById('tab-weekly').innerHTML = `
     <div class="today-header" style="margin-bottom: 8px;">
@@ -464,30 +398,6 @@ function renderWeekly() {
 
   initWeeklyUploadListener();
 }
-
-window.showWeeklyLogin = function() {
-  const el = document.getElementById('weekly-login-area');
-  if (!el) return;
-  el.innerHTML = `
-    <div style="margin-top:12px;text-align:left">
-      <label style="margin-top:0">密碼</label>
-      <input type="password" id="wl-pw" placeholder="••••••••" autocomplete="current-password" onkeydown="if(event.key==='Enter')window.doLoginWeekly()">
-      <button class="primary" style="width:100%;margin-top:8px" onclick="window.doLoginWeekly()">登入</button>
-      <p id="wl-err" style="font-size:12px;color:#C62828;margin-top:6px"></p>
-    </div>`;
-};
-
-window.doLoginWeekly = async function() {
-  const pw = document.getElementById('wl-pw').value;
-  const err = document.getElementById('wl-err');
-  if (err) err.textContent = '';
-  if (!pw) { if (err) err.textContent = '請輸入密碼'; return; }
-  try {
-    await signInWithEmailAndPassword(auth, STAFF_EMAIL, pw);
-  } catch (e) {
-    if (err) err.textContent = '登入失敗：' + (e && e.code ? e.code : (e && e.message) || '未知錯誤');
-  }
-};
 
 window.triggerScheduleUpload = function() {
   document.getElementById('schedule-img-input').click();
@@ -551,18 +461,12 @@ function initWeeklyUploadListener() {
   };
 }
 
-// ── 3. TEACHER VIEW（需登入） ──────────────────────────────────────────────────
-function renderTeacherGate() {
-  if (!currentUser) { renderLoginScreen('tab-teacher', '老師填寫'); return; }
-  renderTeacher();
-}
-
+// ── 3. TEACHER VIEW ───────────────────────────────────────────────────────────
 function renderTeacher() {
   const teachers = [...new Set(courseList().map(c => c.teacher).filter(Boolean))].sort();
   const opts = teachers.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
 
   document.getElementById('tab-teacher').innerHTML = `
-    ${authBarHtml()}
     <div style="margin-bottom:20px">
       <label style="margin-top:0">英語導師姓名 (C.T. Name)</label>
       <select id="teacher-select" onchange="window.renderTeacherCourses()" style="max-width:280px">
@@ -727,19 +631,13 @@ window.deleteImage = async function(id, index) {
   renderImageList(id, course.imageUrls);
 };
 
-// ── 4. ADMIN VIEW（需登入） ─────────────────────────────────────────────────────
-function renderAdminGate() {
-  if (!currentUser) { renderLoginScreen('tab-admin', '行政管理'); return; }
-  renderAdmin();
-}
-
+// ── 4. ADMIN VIEW ─────────────────────────────────────────────────────────────
 function renderAdmin() {
   renderAdminContent();
 }
 
 function renderAdminContent() {
   document.getElementById('tab-admin').innerHTML = `
-    ${authBarHtml()}
     <section>
       <h3>批量匯入課表</h3>
       <p class="sub">從 Excel 複製貼上，每行一堂課（Tab 或 多個空白 分隔）：日期 → 班級 → 時間 → 教室 → 英語老師</p>
