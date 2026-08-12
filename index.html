@@ -41,8 +41,8 @@
   textarea{resize:vertical}
   button{padding:8px 16px;border:1px solid #DDD;border-radius:8px;background:#fff;font-size:13px;font-weight:500;cursor:pointer;color:#111;transition:background .15s}
   button:hover{background:#F5F5F5}
-  button.primary{background:#111;color:#fff;border-color:#111}
-  button.primary:hover{background:#333}
+  button.primary,label.primary{background:#111;color:#fff;border-color:#111}
+  button.primary:hover,label.primary:hover{background:#333}
   button.danger{background:#fff;color:#C62828;border-color:#FFCDD2}
   button.danger:hover{background:#FFEBEE}
   button.danger-filled{background:#C62828;color:#fff;border-color:#C62828}
@@ -379,9 +379,9 @@ function renderWeekly() {
   let uploadSection = `
     <div class="card" style="margin-top: 24px; border-style: dashed;">
       <h3 style="font-size:14px; margin-bottom:8px;">上傳 / 更新當週課表圖檔</h3>
-      <button type="button" class="primary" onclick="window.triggerScheduleUpload()" style="width:100%; padding:12px; font-size:14px; display:flex; align-items:center; justify-content:center; gap:8px;">
+      <label for="schedule-img-input" class="primary" style="width:100%; padding:12px; font-size:14px; display:flex; align-items:center; justify-content:center; gap:8px; border-radius:8px; cursor:pointer; box-sizing:border-box;">
         <i class="ti ti-photo-up" style="font-size:18px"></i>選擇手機照片 / 電腦課表圖檔上傳
-      </button>
+      </label>
       <input type="file" accept="image/*" id="schedule-img-input" style="display:none;">
       <span id="schedule-upload-status" style="font-size:13px; color:#1A6FA8; font-weight:500; display:block; margin-top:8px; text-align:center;"></span>
     </div>`;
@@ -398,10 +398,6 @@ function renderWeekly() {
 
   initWeeklyUploadListener();
 }
-
-window.triggerScheduleUpload = function() {
-  document.getElementById('schedule-img-input').click();
-};
 
 async function compressAndConvertToPng(file) {
   return new Promise((resolve, reject) => {
@@ -486,12 +482,11 @@ window.renderTeacherCourses = function() {
   if (!el) return;
   if (!teacher) { el.innerHTML = `<p style="color:#999;font-size:14px">請先選擇老師姓名以開始填寫班級教案。</p>`; return; }
 
-  const today = todayISO();
   const mine = courseList()
-    .filter(c => c.date >= today && (c.teacher && c.teacher.toLowerCase() === teacher.toLowerCase()))
-    .sort(sortCoursesByTime);
+    .filter(c => c.teacher && c.teacher.toLowerCase() === teacher.toLowerCase())
+    .sort((a, b) => b.date === a.date ? sortCoursesByTime(a, b) : b.date.localeCompare(a.date));
 
-  if (!mine.length) { el.innerHTML = `<p style="color:#999;font-size:14px">查無近期指定給老師 (${esc(teacher)}) 的負責班級課程。</p>`; return; }
+  if (!mine.length) { el.innerHTML = `<p style="color:#999;font-size:14px">查無指定給老師 (${esc(teacher)}) 的負責班級課程。</p>`; return; }
 
   let html = '';
   mine.forEach(c => {
@@ -534,9 +529,9 @@ window.renderTeacherCourses = function() {
       <div style="margin-top:4px">
         <label style="font-size:12px;font-weight:600;color:#555;display:block;margin-bottom:4px">教材截圖（可上傳多張）</label>
 
-        <button type="button" class="img-upload-btn" onclick="window.triggerScreenshotUpload('${c.id}')" style="width:auto; min-width:120px; display:inline-flex; align-items:center; justify-content:center; gap:6px;">
+        <label for="screenshot-input-${c.id}" class="img-upload-btn" style="width:auto; min-width:120px; display:inline-flex; align-items:center; justify-content:center; gap:6px; cursor:pointer;">
           <i class="ti ti-photo-up" style="font-size:15px"></i>上傳截圖
-        </button>
+        </label>
         <input type="file" accept="image/*" class="ecc-img-input" id="screenshot-input-${c.id}" data-cid="${c.id}" style="display:none;">
 
         <div id="img-status-${c.id}" class="img-uploading"></div>
@@ -549,10 +544,6 @@ window.renderTeacherCourses = function() {
     const urls = c.imageUrls || (c.imageUrl ? [c.imageUrl] : []);
     renderImageList(c.id, urls);
   });
-};
-
-window.triggerScreenshotUpload = function(cid) {
-  document.getElementById(`screenshot-input-${cid}`).click();
 };
 
 window.saveField = async function(id, field, val) {
