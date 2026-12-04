@@ -155,12 +155,13 @@ const app = initializeApp(firebaseConfig);
 const db = getDatabase(app);
 
 const DAYS = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
-const IMGBB_KEY = 'd1c21fb637fa973b752e69f0bc952bda';
 let courses = {};
 let settings = { weeklyScheduleUrl: '' };
 let selectedDate = todayISO();
 let activeTab = 'today';
 const imageUploads = new Map();
+const MAX_LESSON_IMAGE_BYTES = 160 * 1024;
+const MAX_SCHEDULE_IMAGE_BYTES = 240 * 1024;
 
 function todayISO() {
   const d = new Date();
@@ -395,41 +396,51 @@ function renderWeekly() {
   renderUploadStatus('schedule-img-input', 'schedule-upload-status');
 }
 
-async function compressToJpeg(file) {
+function encodeJpeg(canvas, quality) {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(blob => {
+      if (blob?.type === 'image/jpeg') resolve(blob);
+      else reject(new Error('JPEG encoding failed'));
+    }, 'image/jpeg', quality);
+  });
+}
+
+async function compressToJpeg(file, maxBytes, maxDimension) {
+  const objectUrl = URL.createObjectURL(file);
+  const image = new Image();
+  try {
+    await new Promise((resolve, reject) => {
+      image.onload = resolve;
+      image.onerror = reject;
+      image.src = objectUrl;
+    });
+
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Canvas is unavailable');
+    let scale = Math.min(1, maxDimension / Math.max(image.naturalWidth, image.naturalHeight));
+    for (let attempt = 0; attempt < 8; attempt++) {
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const jpeg = await encodeJpeg(canvas, attempt < 2 ? 0.84 : 0.76);
+      if (jpeg.size <= maxBytes) return jpeg;
+      scale *= 0.8;
+    }
+    throw new Error('Image is too large after compression');
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+function jpegDataUrl(jpeg) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = function(event) {
-      const img = new Image();
-      img.onload = function() {
-        try {
-          const canvas = document.createElement('canvas');
-          let width = img.width;
-          let height = img.height;
-          const MAX_WIDTH = 1920;
-          if (width > MAX_WIDTH) {
-            height = Math.round((height * MAX_WIDTH) / width);
-            width = MAX_WIDTH;
-          }
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, 0, 0, width, height);
-          canvas.toBlob((blob) => {
-            if (blob) {
-              resolve(new File([blob], "ecc-upload.jpg", { type: "image/jpeg" }));
-            } else {
-              reject(new Error("Canvas to blob failed"));
-            }
-          }, 'image/jpeg', 0.82);
-        } catch (error) {
-          reject(error);
-        }
-      };
-      img.onerror = () => reject(new Error("Image error"));
-      img.src = event.target.result;
-    };
-    reader.onerror = () => reject(new Error("Reader error"));
-    reader.readAsDataURL(file);
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(jpeg);
   });
 }
 
@@ -551,36 +562,6 @@ function renderUploadStatus(inputId, statusId) {
   }
 }
 
-async function uploadImage(file) {
-  const base64 = await new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result.split(',')[1]);
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-  const form = new FormData();
-  form.append('key', IMGBB_KEY);
-  form.append('image', base64);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
-  try {
-    const response = await fetch('https://api.imgbb.com/1/upload', {
-      method: 'POST',
-      body: form,
-      signal: controller.signal
-    });
-    if (!response.ok) throw new Error('Image host HTTP ' + response.status);
-    const data = await response.json();
-    const url = data.data?.url;
-    if (!data.success || typeof url !== 'string' || !url.startsWith('https://')) {
-      throw new Error('Image host did not return a URL');
-    }
-    return url;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 document.addEventListener('change', async function(e) {
   const input = e.target;
   const weekly = input.id === 'schedule-img-input';
@@ -600,16 +581,14 @@ document.addEventListener('change', async function(e) {
   let saveTimer;
   try {
     setStatus('正在轉換圖片…', true);
-    const image = await compressToJpeg(file);
+    const maxBytes = weekly ? MAX_SCHEDULE_IMAGE_BYTES : MAX_LESSON_IMAGE_BYTES;
+    const image = await compressToJpeg(file, maxBytes, weekly ? 2400 : 1800);
+    const url = await jpegDataUrl(image);
 
-    failureMessage = '圖片上傳服務暫時無法使用。' + uploadHelp;
-    setStatus('正在上傳圖片…', true);
-    const url = await uploadImage(image);
-
-    failureMessage = '圖片已傳送，但無法儲存到系統。請稍後重試。';
-    setStatus('正在儲存圖片連結…', true);
+    failureMessage = '無法上傳圖片到教案系統。請確認網路連線後重試。';
+    setStatus('正在上傳並儲存圖片…', true);
     saveTimer = setTimeout(() => {
-      setStatus('儲存時間較長，正在等待系統確認。請先保留此頁。', true);
+      setStatus('正在等待系統確認上傳。請先保留此頁。', true);
     }, 15000);
 
     if (weekly) {
